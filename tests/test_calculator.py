@@ -178,3 +178,130 @@ def test_calculator_repl_help(mock_print, mock_input):
 def test_calculator_repl_addition(mock_print, mock_input):
     calculator_repl()
     mock_print.assert_any_call("\nResult: 5")
+
+
+def test_setup_logging_exception_branch():
+    with TemporaryDirectory() as td:
+        config = CalculatorConfig(base_dir=Path(td))
+
+        with patch("logging.basicConfig", side_effect=Exception("logging failed")), \
+             patch("builtins.print") as mock_print, \
+             patch("app.calculator.Calculator.load_history", return_value=None):
+
+            with pytest.raises(Exception, match="logging failed"):
+                Calculator(config=config)
+
+        mock_print.assert_called()
+        assert "Error setting up logging" in mock_print.call_args[0][0]
+
+def test_history_exceeds_max_size_triggers_pop():
+    with TemporaryDirectory() as td:
+        config = CalculatorConfig(
+            base_dir=Path(td),
+            max_history_size=1  
+        )
+
+        with patch("app.calculator.Calculator.load_history", return_value=None):
+            calc = Calculator(config=config)
+
+        calc.set_operation(OperationFactory.create_operation("add"))
+
+        calc.perform_operation(1, 1)
+
+        calc.perform_operation(2, 2)
+
+        assert len(calc.history) == 1
+        assert calc.history[0].operand1 == Decimal("2")  
+
+ 
+def test_perform_operation_general_exception():
+    with TemporaryDirectory() as td:
+        config = CalculatorConfig(base_dir=Path(td))
+
+        with patch("app.calculator.Calculator.load_history", return_value=None):
+            calc = Calculator(config=config)
+
+        bad_operation = Mock()
+        bad_operation.execute.side_effect = Exception("boom")
+        bad_operation.__str__ = Mock(return_value="BadOp")
+
+        calc.set_operation(bad_operation)
+
+        with pytest.raises(OperationError, match="Operation failed"):
+            calc.perform_operation(2, 3) 
+
+def test_save_history_exception_raises_operationerror():
+    with TemporaryDirectory() as td:
+        config = CalculatorConfig(base_dir=Path(td))
+
+        with patch("app.calculator.Calculator.load_history", return_value=None):
+            calc = Calculator(config=config)
+
+        calc.set_operation(OperationFactory.create_operation("add"))
+        calc.perform_operation(2, 3)
+
+        with patch("pandas.core.generic.NDFrame.to_csv", side_effect=Exception("disk full")):
+            with pytest.raises(OperationError, match="Failed to save history: disk full"):
+                calc.save_history()   
+
+
+@patch("pathlib.Path.exists", return_value=True)
+@patch("app.calculator.pd.read_csv")
+def test_load_history_success(mock_read_csv, mock_exists, calculator):
+
+    mock_read_csv.return_value = pd.DataFrame({
+        "operation": ["Addition"],
+        "operand1": ["2"],
+        "operand2": ["3"],
+        "result": ["5"],
+        "timestamp": [datetime.datetime.now().isoformat()]
+    })
+
+    calculator.load_history()
+
+    assert len(calculator.history) == 1        
+
+
+@patch("pathlib.Path.exists", return_value=True)
+@patch("app.calculator.pd.read_csv", return_value=pd.DataFrame())
+def test_load_history_empty_file(mock_read_csv, mock_exists, calculator):
+
+    calculator.load_history()
+
+    assert calculator.history == []            
+
+
+@patch("pathlib.Path.exists", return_value=False)
+def test_load_history_no_file(mock_exists, calculator):
+
+    calculator.load_history()
+
+    assert calculator.history == []
+
+
+@patch("pathlib.Path.exists", return_value=True)
+@patch("app.calculator.pd.read_csv", side_effect=Exception("bad csv"))
+def test_load_history_exception(mock_read_csv, mock_exists, calculator):
+
+    with pytest.raises(OperationError, match="Failed to load history"):
+        calculator.load_history()
+
+
+def test_get_history_dataframe(calculator):
+    calculator.set_operation(OperationFactory.create_operation("add"))
+
+    calculator.perform_operation(2, 3)
+
+    df = calculator.get_history_dataframe()
+
+    assert not df.empty
+    assert df.iloc[0]["operation"] == "Addition"
+    assert df.iloc[0]["operand1"] == "2"
+    assert df.iloc[0]["operand2"] == "3"
+    assert df.iloc[0]["result"] == "5"
+
+def test_get_history_dataframe_empty(calculator):
+    df = calculator.get_history_dataframe()
+
+    assert df.empty
+

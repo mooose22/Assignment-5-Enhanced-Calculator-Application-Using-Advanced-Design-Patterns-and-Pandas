@@ -130,3 +130,19 @@ def test_from_dict_result_mismatch(caplog):
 
     # Assert
     assert "Loaded calculation result 10 differs from computed result 5" in caplog.text
+
+
+def test_calculation_failed_overflow_hits_line_81():
+    with pytest.raises(OperationError, match="Calculation failed"):
+        Calculation(operation="Power", operand1=Decimal("10"), operand2=Decimal("10000"))
+
+
+def test_str_and_repr_hit_lines_188_and_200():
+    calc = Calculation(operation="Addition", operand1=Decimal("2"), operand2=Decimal("3"))
+    assert str(calc) == "Addition(2, 3) = 5"
+    assert "Calculation(operation='Addition'" in repr(calc)
+
+
+def test_eq_notimplemented_hits_line_222():
+    calc = Calculation(operation="Addition", operand1=Decimal("2"), operand2=Decimal("3"))
+    assert calc.__eq__("not a calc") is NotImplemented
